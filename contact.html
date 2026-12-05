@@ -204,7 +204,9 @@
         if (!response.ok) return false;
         const result = await response.json().catch(() => null);
         return result !== null && typeof result === 'object' &&
-          !Array.isArray(result) && !result.error && result.ok !== false && result.success !== false;
+          !Array.isArray(result) && !result.error &&
+          (result.ok === true || result.success === true) &&
+          result.ok !== false && result.success !== false;
       }
 
       function serialize(form) {

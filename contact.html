@@ -99,7 +99,7 @@
           </div>
           <div class="field full">
             <button type="submit" class="btn btn-primary">Send Inquiry</button>
-            <p id="submit-status" class="form-feedback" style="margin-top:10px;">Preparing submission...</p>
+            <p id="submit-status" class="form-feedback" role="status" aria-live="polite" style="margin-top:10px;">Preparing submission...</p>
             <p id="form-note" class="form-feedback" style="margin-top:6px;">Response SLA: one business day.</p>
           </div>
         </div>
@@ -126,12 +126,12 @@
         <div class="card fade-up">
           <h3>Investor relations</h3>
           <p>Capital structures, LP reporting, and investor communications.</p>
-          <p class="card-meta-link" style="margin-top:10px;">ir@blackgoldequitypartners.com</p>
+          <p class="card-meta-link" style="margin-top:10px;"><a href="mailto:ir@blackgoldequitypartners.com">ir@blackgoldequitypartners.com</a></p>
         </div>
         <div class="card fade-up">
           <h3>Deal flow</h3>
           <p>Business owners, advisors, and intermediaries.</p>
-          <p class="card-meta-link" style="margin-top:10px;">deals@blackgoldequitypartners.com</p>
+          <p class="card-meta-link" style="margin-top:10px;"><a href="mailto:deals@blackgoldequitypartners.com">deals@blackgoldequitypartners.com</a></p>
         </div>
       </div>
     </div>
@@ -183,7 +183,6 @@
       const FORM_ID = 'contact-form';
       const STATUS_ID = 'submit-status';
       const NOTE_ID = 'form-note';
-      const ORIGIN = window.location.origin;
 
       function setStatus(text, kind) {
         const status = document.getElementById(STATUS_ID);
@@ -195,23 +194,17 @@
         if (note) note.style.display = 'none';
       }
 
-      function submitLocal(payload) {
-        const key = 'inquiries_q1';
-        const raw = localStorage.getItem(key);
-        const list = raw ? JSON.parse(raw) : [];
-        list.unshift({ ...payload, id: 'local_' + Date.now() });
-        localStorage.setItem(key, JSON.stringify(list));
-        return Promise.resolve({ local: true, queued: list.length });
-      }
-
-      async function fetchJson(url, body) {
-        const response = await fetch(url, {
+      async function submitInquiry(payload, signal) {
+        const response = await fetch('/api/contact', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json; charset=utf-8' },
-          body: JSON.stringify(body),
+          body: JSON.stringify(payload),
+          signal,
         });
-        const data = await response.json().catch(() => ({}));
-        return { ok: response.ok, status: response.status, data };
+        if (!response.ok) return false;
+        const result = await response.json().catch(() => null);
+        return result !== null && typeof result === 'object' &&
+          !Array.isArray(result) && !result.error && result.ok !== false && result.success !== false;
       }
 
       function serialize(form) {
@@ -226,28 +219,37 @@
 
       const form = document.getElementById(FORM_ID);
       if (form) {
-        form.addEventListener('submit', function (event) {
+        let pending = false;
+        const submitButton = form.querySelector('button[type="submit"]');
+
+        form.addEventListener('submit', async function (event) {
           event.preventDefault();
+          if (pending) return;
           const payload = serialize(form);
           if (!payload.name || !payload.email || !payload.message) {
             setStatus('Missing required fields.', 'error');
             return;
           }
+          pending = true;
+          if (submitButton) submitButton.disabled = true;
           setStatus('Submitting...', 'pending');
-          const backendPromise = fetchJson(ORIGIN + '/api/contact', payload).catch((error) => ({ ok: false, status: 0, data: { message: error?.message || 'Network or CORS error.' } }));
-
-          Promise.any([backendPromise, Promise.resolve({ ok: false, status: 0, data: { message: 'Backend unreachable.' } })])
-            .then((result) => {
-              if (result.ok) {
-                setStatus('Sent. We respond within one business day.', 'ok');
-                form.reset();
-                return;
-              }
-              return submitLocal(payload).then((localResult) => {
-                setStatus('Stored locally until backend reconnects. ' + localResult.queued + ' queued.', 'error');
-              });
-            })
-            .catch(() => submitLocal(payload).then((localResult) => setStatus('Stored locally. ' + localResult.queued + ' queued.', 'error')));
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 12000);
+          try {
+            const confirmed = await submitInquiry(payload, controller.signal);
+            if (confirmed) {
+              setStatus('Inquiry received.', 'ok');
+              form.reset();
+            } else {
+              setStatus('Submission could not be confirmed. Your message is still in the form. You can contact us by email instead.', 'error');
+            }
+          } catch {
+            setStatus('Submission could not be confirmed. Your message is still in the form. You can contact us by email instead.', 'error');
+          } finally {
+            clearTimeout(timeout);
+            pending = false;
+            if (submitButton) submitButton.disabled = false;
+          }
         });
       }
     })();
